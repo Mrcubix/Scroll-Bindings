@@ -62,14 +62,19 @@ namespace ScrollBinding.Lib.Devices
             }
         }
 
+        protected void SetDirty()
+        {
+            _dirty = true;
+        }
+
         public void Dispose()
         {
             Device.Dispose();
         }
 
-        protected void SetDirty()
+        ~LinuxMouseWheel()
         {
-            _dirty = true;
+            Device.Dispose();
         }
     }
 }
