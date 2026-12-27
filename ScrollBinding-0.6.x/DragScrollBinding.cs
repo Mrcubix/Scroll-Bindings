@@ -379,7 +379,12 @@ public sealed class DragScrollBinding : IStateBinding, IDisposable
         if (_hasVelocityX || _hasVelocityY)
             Wheel.Flush();
         else
-            _timer?.Stop();
+            // Stop() joins the timer thread on Linux & macOS, so calling it from this callback would deadlock.
+            Task.Run(() =>
+            {
+                if (!_hasVelocityX && !_hasVelocityY)
+                    _timer?.Stop();
+            });
     }
 
     #endregion
