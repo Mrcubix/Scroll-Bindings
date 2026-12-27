@@ -3,6 +3,14 @@
 dotnet restore
 
 versions=("0.5.x" "0.6.x")
+files=(
+    ScrollBinding.dll
+    ScrollBinding.pdb
+    ScrollBinding.Lib.dll
+    ScrollBinding.Lib.pdb
+    ScrollBinding.Native.dll
+    ScrollBinding.Native.pdb
+)
 
 if [ ! -d "build" ]; then
     mkdir build
@@ -37,7 +45,6 @@ build_plugin() {
             exit 1
         fi
     )
-
 }
 
 # ------------------------------ Main ------------------------------ #
