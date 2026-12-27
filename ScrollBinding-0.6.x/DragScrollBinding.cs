@@ -4,9 +4,13 @@ using OpenTabletDriver.Plugin;
 using OpenTabletDriver.Plugin.Attributes;
 using OpenTabletDriver.Plugin.DependencyInjection;
 using OpenTabletDriver.Plugin.Output;
+using OpenTabletDriver.Plugin.Platform.Display;
+using OpenTabletDriver.Plugin.Platform.Pointer;
 using OpenTabletDriver.Plugin.Tablet;
 using OpenTabletDriver.Plugin.Timing;
+using ScrollBinding.Extensions;
 using ScrollBinding.Lib.Interfaces;
+using ScrollBinding.Output;
 using ITimer = OpenTabletDriver.Plugin.Timers.ITimer;
 
 #nullable enable
@@ -34,6 +38,7 @@ public sealed class DragScrollBinding : IStateBinding, IDisposable
     private TabletReference? _tablet;
     private ITimer? _timer; // for decceleration
 
+    private AbsoluteInputTransformer _inputTransformer = new();
     private Matrix3x2 _rotationMatrix;
 
     private double[] _currentVelocity = [0, 0];
@@ -46,6 +51,7 @@ public sealed class DragScrollBinding : IStateBinding, IDisposable
     private bool _pressing;
 
     private uint _PenMaxPressure = 1024;
+    private bool _syncCursorOnPress = true;
     private bool _scrollOnDrag = false;
     private Vector2 _direction = Vector2.One;
 
@@ -73,6 +79,12 @@ public sealed class DragScrollBinding : IStateBinding, IDisposable
             }
         }
     }
+
+    [Resolved]
+    public IAbsolutePointer? MousePointer { get; set; }
+
+    [Resolved]
+    public IVirtualScreen? VirtualScreen { get; set; }
 
     [Resolved]
     public IDriver? Driver { get; set; }
@@ -221,11 +233,43 @@ public sealed class DragScrollBinding : IStateBinding, IDisposable
             Log.Write("Drag Scroll Binding", $"Failed to find Scroll Binding Filter in the pipeline for '{_tablet?.Properties.Name}'.\n" +
                                               "Enabling 'Scroll Binding Filter' in the Filter tab is required for Drag Scrolling to work.",
                                               LogLevel.Error, false, true);
+        else if (InitializeTrasnformer() == false)
+            Log.Write("Drag Scroll Binding", $"Failed to initialize the input transformer for '{_tablet?.Properties.Name}'.\n" +
+                                              "Failed to match the tablet or acquire the virtual screen.", 
+                                              LogLevel.Error, false, true);
         else
             _fullyinitialized = true;
 
         _scrollOnDrag = DragScrollingPressureThreshold > 0;
         _direction = new Vector2(InvertScrollX ? -1 : 1, InvertScrollY ? -1 : 1);
+    }
+
+    private bool InitializeTrasnformer()
+    {
+        if (_tablet == null || VirtualScreen == null) return false;
+
+        var hasPenPointer = false;
+
+        _inputTransformer.Tablet = _tablet;
+
+        if (_outputMode is AbsoluteOutputMode absOutputMode)
+        {
+            _inputTransformer.CopySettings(absOutputMode);
+            hasPenPointer = absOutputMode.HasPenPointer();
+        }
+        if (_outputMode is RelativeOutputMode rltOutputMode)
+        {
+            _inputTransformer.CopySettings(rltOutputMode, VirtualScreen, _tablet!);
+            hasPenPointer = rltOutputMode.HasPenPointer();
+        }
+
+        _inputTransformer.Pointer = MousePointer;
+
+        // No point in syncing while using a mouse mode
+        if (hasPenPointer == false)
+            _syncCursorOnPress = false;
+
+        return true;
     }
 
     private static Matrix3x2 CreateTransformationMatrix(float rotation)
@@ -265,12 +309,20 @@ public sealed class DragScrollBinding : IStateBinding, IDisposable
         {
             HandleReport(positionReport);
 
+            // Anchor the cursor in place while the Binding is pressed
             if (FrozenCursor && _anchorPosition.HasValue)
                 positionReport.Position = _anchorPosition.GetValueOrDefault();
 
             // Cancel pressure during scroll so users don't click while scrolling
             if (CancelPressure && positionReport is ITabletReport tabletReport)
                 tabletReport.Pressure = 0;
+
+            // Windows & Linux with Wayland have separate cursor for the pen & mouse.
+            if (_syncCursorOnPress && _anchorPosition.HasValue)
+            {
+                _inputTransformer.Read(_anchorPosition.GetValueOrDefault());
+                _filter?.BlockNextReport = true;
+            }
         }
     }
 
@@ -313,7 +365,7 @@ public sealed class DragScrollBinding : IStateBinding, IDisposable
         _anchorPosition ??= new Vector2(positionReport.Position.X, positionReport.Position.Y);
 
         var pos = Vector2.Transform(positionReport.Position, _rotationMatrix);
-        
+
         _lastPosition ??= pos;
 
         // skip if the position hasn't changed
@@ -329,7 +381,7 @@ public sealed class DragScrollBinding : IStateBinding, IDisposable
         _lastPosition = pos;
 
         //Log.Debug("Drag Scroll Binding", $"Velocity: X = {_currentVelocity[0]}, Y = {_currentVelocity[1]}");
-        
+
         if (_hasVelocityX = HasVelocity(_currentVelocity[0], THRESHOLD))
             Wheel.ScrollHorizontally((int)_currentVelocity[0]);
         if (_hasVelocityY = HasVelocity(_currentVelocity[1], THRESHOLD))
@@ -342,7 +394,7 @@ public sealed class DragScrollBinding : IStateBinding, IDisposable
     private void Decelerate(uint axis)
     {
         if (axis > 1) return;
-        
+
         var deceleration = _currentVelocity[axis] > 0 ? -Deceleration : Deceleration;
         var oldVelocity = (double[])_currentVelocity.Clone();
 
@@ -350,7 +402,7 @@ public sealed class DragScrollBinding : IStateBinding, IDisposable
 
         if (IsOvershooting(oldVelocity[axis], _currentVelocity[axis], THRESHOLD))
             _currentVelocity[axis] = 0;
-        
+
         if (axis == 0)
             Wheel.ScrollHorizontally((int)_currentVelocity[0]);
         else if (axis == 1)

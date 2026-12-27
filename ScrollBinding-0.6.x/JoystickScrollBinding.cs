@@ -4,8 +4,12 @@ using OpenTabletDriver.Plugin;
 using OpenTabletDriver.Plugin.Attributes;
 using OpenTabletDriver.Plugin.DependencyInjection;
 using OpenTabletDriver.Plugin.Output;
+using OpenTabletDriver.Plugin.Platform.Display;
+using OpenTabletDriver.Plugin.Platform.Pointer;
 using OpenTabletDriver.Plugin.Tablet;
+using ScrollBinding.Extensions;
 using ScrollBinding.Lib.Interfaces;
+using ScrollBinding.Output;
 using ITimer = OpenTabletDriver.Plugin.Timers.ITimer;
 
 #nullable enable
@@ -36,6 +40,7 @@ public sealed class JoystickScrollBinding : IStateBinding, IDisposable
     private TabletReference? _tablet;
     private ITimer? _timer;
 
+    private AbsoluteInputTransformer _inputTransformer = new();
     private Matrix3x2 _rotationMatrix;
 
     private double[] _currentVelocity = [0, 0];
@@ -43,6 +48,7 @@ public sealed class JoystickScrollBinding : IStateBinding, IDisposable
     private Vector2? _initiatingPosition;
     
     private uint _PenMaxPressure= 1024;
+    private bool _syncCursorOnPress = true;
     private Vector2 _direction = Vector2.One;
     private double _xSpeed = BASE_SPEED;
     private double _ySpeed = BASE_SPEED;
@@ -70,6 +76,12 @@ public sealed class JoystickScrollBinding : IStateBinding, IDisposable
             }
         }
     }
+    
+    [Resolved]
+    public IAbsolutePointer? MousePointer { get; set; }
+
+    [Resolved]
+    public IVirtualScreen? VirtualScreen { get; set; }
 
     [Resolved]
     public IDriver? Driver { get; set; }
@@ -181,7 +193,7 @@ public sealed class JoystickScrollBinding : IStateBinding, IDisposable
 
     private void PostElementInitialize()
     {
-        if (_outputMode == null) return;
+        if (_outputMode == null || _tablet == null || VirtualScreen == null) return;
 
         if (_outputMode is AbsoluteOutputMode absoluteOutputMode)
             _rotationMatrix = CreateTransformationMatrix(absoluteOutputMode.Input?.Rotation ?? 0f);
@@ -200,6 +212,10 @@ public sealed class JoystickScrollBinding : IStateBinding, IDisposable
             Log.Write(PLUGIN_NAME, $"Failed to find Scroll Binding Filter in the pipeline for '{_tablet?.Properties.Name}'.\n" +
                                     "Enabling 'Scroll Binding Filter' in the Filter tab is required for Drag Scrolling to work.", 
                                     LogLevel.Error, false, true);
+        else if (InitializeTransformer() == false)
+            Log.Write(PLUGIN_NAME, $"Failed to initialize the input transformer for '{_tablet?.Properties.Name}'.\n" +
+                                    "Failed to match the tablet or acquire the virtual screen.", 
+                                    LogLevel.Error, false, true);
         else
             _fullyinitialized = true;
 
@@ -210,6 +226,34 @@ public sealed class JoystickScrollBinding : IStateBinding, IDisposable
         // Shamelessly inspired from Mozilla Firefox's repo
         _xSpeed = Math.Max(1, BASE_SPEED * XSensitivity);
         _ySpeed = Math.Max(1, BASE_SPEED * YSensitivity);
+    }
+
+    private bool InitializeTransformer()
+    {
+        if (_tablet == null || VirtualScreen == null) return false;
+
+        var hasPenPointer = false;
+
+        _inputTransformer.Tablet = _tablet;
+
+        if (_outputMode is AbsoluteOutputMode absOutputMode)
+        {
+            _inputTransformer.CopySettings(absOutputMode);
+            hasPenPointer = absOutputMode.HasPenPointer();
+        }
+        if (_outputMode is RelativeOutputMode rltOutputMode)
+        {
+            _inputTransformer.CopySettings(rltOutputMode, VirtualScreen, _tablet!);
+            hasPenPointer = rltOutputMode.HasPenPointer();
+        }
+
+        _inputTransformer.Pointer = MousePointer;
+
+        // No point in syncing while using a mouse mode
+        if (hasPenPointer == false)
+            _syncCursorOnPress = false;
+
+        return true;
     }
 
     private static Matrix3x2 CreateTransformationMatrix(float rotation)
@@ -250,12 +294,20 @@ public sealed class JoystickScrollBinding : IStateBinding, IDisposable
         {
             HandleReport(positionReport);
 
+            // Anchor the cursor in place while the Binding is pressed
             if (FrozenCursor & _anchorPosition.HasValue)
                 positionReport.Position = _anchorPosition.GetValueOrDefault();
 
             // Cancel pressure during scroll so users don't click while scrolling
             if (CancelPressure && positionReport is ITabletReport tabletReport)
                 tabletReport.Pressure = 0;
+
+            // Windows & Linux with Wayland have separate cursor for the pen & mouse.
+            if (_syncCursorOnPress && _anchorPosition.HasValue)
+            {
+                _inputTransformer.Read(_anchorPosition.GetValueOrDefault());
+                _filter?.BlockNextReport = true;
+            }
         }
     }
 
