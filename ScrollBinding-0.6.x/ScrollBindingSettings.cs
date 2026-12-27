@@ -15,7 +15,7 @@ public class ScrollBindingSettings : ITool
     private int _scrollDelay = 15;
 
     [TabletReference]
-    public TabletReference Tablet { get; set; }
+    public TabletReference? Tablet { get; set; }
 
     public bool Initialize()
     {
@@ -118,6 +118,6 @@ public class ScrollBindingSettings : ITool
         }
     }
 
-    public static ScrollBindingSettings Instance { get; private set; }
-    public static event EventHandler SettingsChanged;
+    public static ScrollBindingSettings? Instance { get; private set; }
+    public static event EventHandler? SettingsChanged;
 }
