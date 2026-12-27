@@ -1,4 +1,5 @@
 using OpenTabletDriver.Plugin.Attributes;
+using OpenTabletDriver.Plugin.Tablet;
 using ScrollBinding.Logging;
 
 namespace ScrollBinding;
@@ -69,6 +70,14 @@ public class NewBulletproofScrollBinding : BulletproofScrollBinding
     public static new IEnumerable<string> ValidOptions => BulletproofScrollBinding.ValidOptions;
 
     #endregion
+
+    public override void Press(TabletReference tablet, IDeviceReport report)
+    {
+        if (!_fullyInitialized)
+            PostElementInitialize();
+
+        base.Press(tablet, report);
+    }
 
     public override void Initialize() {}
 }
