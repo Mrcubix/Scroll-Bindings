@@ -159,7 +159,7 @@ public class BulletproofScrollBinding : ScrollBindingBase, IStateBinding
                         $"Failed to find the Position Filter for : '{_tablet.Properties.Name}'.\n" +
                          "This is required for the Binding to scroll at the right location in Artist or Windows Ink Output Modes.\n" +
                          "Without it, activating the binding may not scroll within the active application.", LogLevel.Warning);
-        else if (InitializeTransformer() == false)
+        else if (_syncCursorOnPress && InitializeTransformer() == false)
             Logger.Write("Drag Scroll Binding", $"Failed to initialize the input transformer for '{_tablet?.Properties.Name}'.\n" +
                                                  "Failed to match the tablet or acquire the virtual screen.",
                                                  LogLevel.Error, false, true);
